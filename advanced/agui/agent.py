@@ -48,6 +48,33 @@ def _id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
 
 
+class AttemptCounter:
+    """Wraps the raw evidence source and counts server attempts per (case, tool, args).
+
+    Lets ObservingGateway report how many retries *this* call needed, even when several calls
+    run in parallel (the shared retry counter of ResilientGateway cannot tell them apart).
+    """
+
+    def __init__(self, source: Any) -> None:
+        self._source = source
+        self._attempts: dict[str, int] = {}
+
+    @staticmethod
+    def _key(case_id: str, tool_name: str, args: dict[str, Any]) -> str:
+        return json.dumps([case_id, tool_name, sorted(args.items())])
+
+    async def list_tools(self) -> list[str]:
+        return await self._source.list_tools()
+
+    async def call(self, tool_name: str, *, case_id: str, **args: str) -> dict[str, Any]:
+        key = self._key(case_id, tool_name, args)
+        self._attempts[key] = self._attempts.get(key, 0) + 1
+        return await self._source.call(tool_name, case_id=case_id, **args)
+
+    def attempts(self, case_id: str, tool_name: str, args: dict[str, Any]) -> int:
+        return self._attempts.get(self._key(case_id, tool_name, args), 0)
+
+
 class ObservingGateway:
     """Same call()/try_call() interface as ResilientGateway; reports each call to a queue."""
 
@@ -58,22 +85,23 @@ class ObservingGateway:
     async def list_tools(self) -> list[str]:
         return await self._inner.list_tools()
 
-    def _retries(self) -> int:
-        stats = getattr(self._inner, "stats", None)
-        return int(getattr(stats, "retries", 0))
+    def _retries(self, case_id: str, tool_name: str, args: dict[str, Any]) -> int:
+        counter = getattr(self._inner, "attempt_counter", None)
+        if counter is not None:
+            return max(0, counter.attempts(case_id, tool_name, args) - 1)
+        return 0
 
     async def call(self, tool_name: str, *, case_id: str, **args: str) -> dict[str, Any]:
         call_id = _id("tc")
         self._queue.put_nowait(ToolCallStartEvent(tool_call_id=call_id, tool_call_name=tool_name))
         self._queue.put_nowait(ToolCallArgsEvent(tool_call_id=call_id, delta=json.dumps(args)))
         self._queue.put_nowait(ToolCallEndEvent(tool_call_id=call_id))
-        before = self._retries()
         try:
             evidence = await self._inner.call(tool_name, case_id=case_id, **args)
         except GatewayError as exc:
             summary = {
                 "error": exc.kind.value if hasattr(exc.kind, "value") else str(exc.kind),
-                "retries": self._retries() - before,
+                "retries": self._retries(case_id, tool_name, args),
             }
             self._queue.put_nowait(
                 ToolCallResultEvent(
@@ -85,7 +113,7 @@ class ObservingGateway:
             "evidence_ref": evidence["evidence_ref"],
             "domain": evidence.get("domain"),
             "found": evidence.get("data", {}).get("found", True),
-            "retries": self._retries() - before,
+            "retries": self._retries(case_id, tool_name, args),
         }
         self._queue.put_nowait(
             ToolCallResultEvent(

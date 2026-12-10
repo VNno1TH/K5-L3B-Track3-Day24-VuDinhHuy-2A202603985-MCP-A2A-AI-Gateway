@@ -19,6 +19,8 @@ python -m advanced.case_review.server --http 8002 # streamable HTTP
 | `list_cases()`, `list_flagged()` | model | liệt kê |
 
 `case_id` kiểm bằng `CASE_ID_PATTERN` (`../secrets` bị từ chối), `reason_code` theo `^[A-Z][A-Z0-9_]{2,79}$`.
+Chạy trong host chính thức: `git clone https://github.com/modelcontextprotocol/ext-apps`, vào `examples/basic-host`, `npm install`, build bằng `INPUT=index.html npx vite build` và `INPUT=sandbox.html npx vite build`, `npx tsx serve.ts`, chạy server với `--http 3001`, mở `http://localhost:8080`. Host tối giản của repo này: `python -m advanced.case_review.host_demo`.
+
 UI là HTML thuần, chỉ nhận message từ `window.parent`, render bằng `textContent`.
 
 ## 2. AG-UI: timeline điều tra và chat (`advanced/agui/`)

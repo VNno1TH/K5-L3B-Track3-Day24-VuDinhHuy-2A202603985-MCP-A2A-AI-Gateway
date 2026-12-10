@@ -179,10 +179,26 @@ def create_server(root: Path | None = None) -> MCPServer:
     return server
 
 
+def http_app(root: Path | None = None, origins: list[str] | None = None):  # type: ignore[no-untyped-def]
+    """Streamable HTTP app with CORS for a browser host (e.g. ext-apps basic-host on :8080)."""
+    from starlette.middleware.cors import CORSMiddleware
+
+    app = create_server(root).streamable_http_app()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins or ["http://localhost:8080", "http://127.0.0.1:8080"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["*"],
+        expose_headers=["mcp-session-id"],
+    )
+    return app
+
+
 if __name__ == "__main__":
-    server = create_server()
     if "--http" in sys.argv:
-        server.settings.port = int(sys.argv[sys.argv.index("--http") + 1])
-        server.run(transport="streamable-http")
+        import uvicorn
+
+        port = int(sys.argv[sys.argv.index("--http") + 1])
+        uvicorn.run(http_app(), host="127.0.0.1", port=port)
     else:
-        server.run()
+        create_server().run()

@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from advanced.agui.agent import AguiAgent
+from advanced.agui.agent import AguiAgent, AttemptCounter
 from ag_ui.core import RunAgentInput
 
 from student_agent.contracts import Contracts
@@ -78,7 +78,10 @@ def make_root(tmp_path: Path) -> Path:
 def make_agent(tmp_path: Path, solver: Any = solve_case, flaky: bool = False) -> AguiAgent:
     @asynccontextmanager
     async def factory():
-        yield ResilientGateway(FakeSource(flaky), RetryPolicy(base_delay=0.0, jitter=0.0))
+        counter = AttemptCounter(FakeSource(flaky))
+        gateway = ResilientGateway(counter, RetryPolicy(base_delay=0.0, jitter=0.0))
+        gateway.attempt_counter = counter
+        yield gateway
 
     return AguiAgent(
         make_root(tmp_path),
@@ -230,5 +233,7 @@ def test_unknown_case_becomes_run_error(tmp_path: Path) -> None:
 def test_retried_tool_call_is_visible_and_run_finishes(tmp_path: Path) -> None:
     events = investigate(make_agent(tmp_path, flaky=True))
     results = [json.loads(e.content) for e in events if e.type.value == "TOOL_CALL_RESULT"]
-    assert any(r.get("retries", 0) >= 1 for r in results)
+    # FakeSource fails the first attempt of every tool: each call retried exactly once,
+    # even though several run in parallel.
+    assert results and all(r["retries"] == 1 for r in results)
     assert kinds(events)[-1] == "RUN_FINISHED"

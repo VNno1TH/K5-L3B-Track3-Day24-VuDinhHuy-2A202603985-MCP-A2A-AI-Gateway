@@ -22,7 +22,7 @@ from student_agent.mcp_gateway import connect_gateway
 from student_agent.resilience import ResilientGateway
 from student_agent.workflow import solve_case
 
-from .agent import AguiAgent
+from .agent import AguiAgent, AttemptCounter
 
 INDEX = Path(__file__).with_name("index.html")
 
@@ -69,7 +69,10 @@ def build_default_app(root: Path | None = None) -> Starlette:
     @asynccontextmanager
     async def gateway_factory():  # type: ignore[no-untyped-def]
         async with connect_gateway(settings.mcp_endpoint, settings.team_api_key, contracts) as raw:
-            yield ResilientGateway(raw)
+            counter = AttemptCounter(raw)
+            gateway = ResilientGateway(counter)
+            gateway.attempt_counter = counter  # type: ignore[attr-defined]
+            yield gateway
 
     return create_app(AguiAgent(base, solve_case, gateway_factory, contracts=contracts))
 
