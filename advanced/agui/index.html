@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>AG-UI investigation</title>
+<style>
+ body{font:14px system-ui,sans-serif;margin:0;display:flex;height:100vh;color:#1b2430}
+ section{flex:1;padding:12px;overflow:auto;border-right:1px solid #dde}
+ h2{font-size:14px;margin:0 0 8px} .ev{font-size:12px;padding:2px 0;border-bottom:1px solid #eef}
+ .tool{color:#2e548a}.step{color:#2f8f5b}.err{color:#a11}
+ #chatlog div{margin:4px 0} input{padding:4px} button{padding:4px 10px}
+</style></head><body>
+<section><h2>Timeline</h2>
+ <select id="case"></select> <button id="go">Investigate</button> <span id="status"></span>
+ <div id="steps"></div><h2>Tool calls</h2><div id="tools"></div><h2>Trace</h2><div id="timeline"></div></section>
+<section><h2>Chat</h2><div id="chatlog"></div>
+ <input id="q" placeholder="How much is the refund? Who is responsible?" size="40"> <button id="ask">Ask</button></section>
+<script>
+(function(){
+  var threadId="thread-"+Math.random().toString(36).slice(2), state={status:"idle",timeline:[],output:null};
+  function el(tag,text,cls){var e=document.createElement(tag); e.textContent=text; if(cls)e.className=cls; return e;}
+  function pointer(doc,path){var parts=path.split("/").slice(1),o=doc;for(var i=0;i<parts.length-1;i++)o=o[parts[i]];return [o,parts[parts.length-1]];}
+  function patch(ops){ops.forEach(function(op){var r=pointer(state,op.path),o=r[0],k=r[1];
+    if(op.op==="add"){Array.isArray(o)&&k==="-"?o.push(op.value):(o[k]=op.value);}
+    else if(op.op==="replace"){o[k]=op.value;} else if(op.op==="remove"){delete o[k];}});}
+  function post(body,onEvent){
+    return fetch("/agent",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}).then(function(res){
+      var reader=res.body.getReader(),dec=new TextDecoder(),buf="";
+      function pump(){return reader.read().then(function(r){
+        if(r.done)return; buf+=dec.decode(r.value,{stream:true}); var parts=buf.split("\n\n"); buf=parts.pop();
+        parts.forEach(function(p){var l=p.split("\n").filter(function(x){return x.indexOf("data: ")===0;}); if(l.length)onEvent(JSON.parse(l[0].slice(6)));});
+        return pump();});}
+      return pump();});
+  }
+  function body(extra){return Object.assign({threadId:threadId,runId:"run-"+Date.now(),state:state,messages:[],tools:[],context:[],forwardedProps:{}},extra);}
+  var tools={}, msgs={};
+  function onEvent(e){
+    if(e.type==="STATE_SNAPSHOT"){state=e.snapshot;}
+    else if(e.type==="STATE_DELTA"){patch(e.delta); var t=document.getElementById("timeline"); t.replaceChildren();
+      state.timeline.forEach(function(x){t.appendChild(el("div",x.actor+" · "+x.event_type+(x.decision_code?" · "+x.decision_code:""),"ev"));});}
+    else if(e.type==="STEP_STARTED"){document.getElementById("steps").appendChild(el("div","▶ "+e.stepName,"ev step"));}
+    else if(e.type==="STEP_FINISHED"){document.getElementById("steps").appendChild(el("div","✔ "+e.stepName,"ev step"));}
+    else if(e.type==="TOOL_CALL_START"){tools[e.toolCallId]=el("div",e.toolCallName,"ev tool"); document.getElementById("tools").appendChild(tools[e.toolCallId]);}
+    else if(e.type==="TOOL_CALL_RESULT"){var r=JSON.parse(e.content); tools[e.toolCallId].textContent+=" → "+(r.error?("ERROR "+r.error):(r.domain+" "+r.evidence_ref))+(r.retries?(" (retried "+r.retries+"×)"):"");}
+    else if(e.type==="TEXT_MESSAGE_START"){msgs[e.messageId]=el("div","","agent"); document.getElementById("chatlog").appendChild(msgs[e.messageId]);}
+    else if(e.type==="TEXT_MESSAGE_CONTENT"){msgs[e.messageId].textContent+=e.delta;}
+    else if(e.type==="RUN_ERROR"){document.getElementById("status").appendChild(el("span","error: "+e.message,"err"));}
+    if(e.type==="RUN_STARTED"){document.getElementById("status").textContent="running…";}
+    if(e.type==="RUN_FINISHED"){document.getElementById("status").textContent="status: "+state.status;}
+  }
+  fetch("/cases").then(function(r){return r.json();}).then(function(d){var s=document.getElementById("case");d.case_ids.forEach(function(c){var o=document.createElement("option");o.textContent=c;s.appendChild(o);});});
+  document.getElementById("go").onclick=function(){["steps","tools","timeline"].forEach(function(i){document.getElementById(i).replaceChildren();});
+    post(body({forwardedProps:{action:"investigate",case_id:document.getElementById("case").value}}),onEvent);};
+  document.getElementById("ask").onclick=function(){var q=document.getElementById("q").value; if(!q)return;
+    document.getElementById("chatlog").appendChild(el("div","you: "+q));
+    post(body({messages:[{id:"m"+Date.now(),role:"user",content:q}]}),onEvent);};
+})();
+</script></body></html>

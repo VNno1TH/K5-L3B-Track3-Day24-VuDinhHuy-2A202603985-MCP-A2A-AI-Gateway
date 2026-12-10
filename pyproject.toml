@@ -34,3 +34,7 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# workflow.py is the graded file (its sha is recorded in results/runs.csv); not reformatted.
+"src/student_agent/workflow.py" = ["E501"]

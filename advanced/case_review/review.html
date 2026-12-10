@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case review</title>
+<style>
+ body{font:14px system-ui,sans-serif;margin:12px;color:#1b2430}
+ h1{font-size:16px;margin:0 0 8px} h2{font-size:13px;margin:14px 0 4px;color:#445}
+ .pill{display:inline-block;padding:2px 8px;border-radius:10px;background:#e8f0fe;margin-right:6px}
+ .warn{background:#fde8e8;color:#8a1f1f} table{border-collapse:collapse;width:100%}
+ td,th{border-bottom:1px solid #e3e6ea;padding:3px 6px;text-align:left;font-size:12px}
+ code{font-size:11px} button{margin-right:6px;padding:4px 10px}
+</style></head><body>
+<h1 id="title">Waiting for a case…</h1>
+<div id="summary"></div>
+<h2>Refund lines</h2><table id="lines"></table>
+<h2>Responsible parties / data conflicts</h2><div id="parties"></div>
+<h2>Evidence (who consumed each ref)</h2><table id="evidence"></table>
+<h2>Trace timeline</h2><table id="timeline"></table>
+<h2>Flag for a second look</h2>
+<div><button data-reason="LOW_CONFIDENCE">Low confidence</button>
+<button data-reason="LARGE_REFUND">Large refund</button>
+<button data-reason="DATA_CONFLICT">Data conflict</button> <span id="flagmsg"></span></div>
+<script>
+(function(){
+  var nextId=1, pending={}, current=null;
+  function send(msg){ window.parent.postMessage(msg,"*"); }
+  function request(method,params){
+    return new Promise(function(resolve,reject){
+      var id=nextId++; pending[id]={resolve:resolve,reject:reject};
+      send({jsonrpc:"2.0",id:id,method:method,params:params});
+    });
+  }
+  function el(tag,text,cls){var e=document.createElement(tag); if(text!==undefined&&text!==null)e.textContent=String(text); if(cls)e.className=cls; return e;}
+  function fill(table,head,rows){
+    table.replaceChildren(); var tr=el("tr"); head.forEach(function(h){tr.appendChild(el("th",h));}); table.appendChild(tr);
+    rows.forEach(function(r){var t=el("tr"); r.forEach(function(c){var td=el("td"); td.appendChild(el("code",c)); t.appendChild(td);}); table.appendChild(t);});
+  }
+  function render(r){
+    current=r;
+    document.getElementById("title").textContent=r.case_id;
+    var s=document.getElementById("summary"); s.replaceChildren();
+    s.appendChild(el("span",r.assessment.primary_issue,"pill"));
+    s.appendChild(el("span",r.assessment.case_status,"pill"));
+    s.appendChild(el("span","confidence "+r.assessment.confidence,"pill"));
+    s.appendChild(el("span","refund "+r.recommended_refund_brl+" BRL","pill"));
+    if(r.unlinked_evidence.length) s.appendChild(el("span",r.unlinked_evidence.length+" unlinked ref(s)","pill warn"));
+    fill(document.getElementById("lines"),["reason","BRL","entity"],r.refund_lines.map(function(l){return [l.reason_code,l.amount_brl,l.entity_id];}));
+    var p=document.getElementById("parties"); p.replaceChildren();
+    r.responsible_parties.forEach(function(x){p.appendChild(el("div",x.party_type+" "+(x.party_id||""))); });
+    r.data_conflicts.forEach(function(c){p.appendChild(el("div","conflict: "+c.field+" → "+c.selected_source+" ("+c.resolution_code+")"));});
+    fill(document.getElementById("evidence"),["evidence_ref","consumed by"],r.evidence.map(function(e){return [e.evidence_ref,e.linked?e.consumed_by.join(", "):"NOT LINKED"];}));
+    fill(document.getElementById("timeline"),["actor","event","decision","target"],r.timeline.map(function(e){return [e.actor,e.event_type,e.decision_code||"",e.target||""];}));
+    document.getElementById("flagmsg").textContent=r.flags.length?("flags: "+r.flags.map(function(f){return f.reason_code;}).join(", ")):"";
+    send({jsonrpc:"2.0",method:"ui/notifications/size-changed",params:{width:document.body.scrollWidth,height:document.body.scrollHeight}});
+  }
+  window.addEventListener("message",function(ev){
+    if(ev.source!==window.parent) return;
+    var m=ev.data; if(!m||m.jsonrpc!=="2.0") return;
+    if(m.id!==undefined&&pending[m.id]&&(m.result!==undefined||m.error)){
+      var p=pending[m.id]; delete pending[m.id]; m.error?p.reject(m.error):p.resolve(m.result); return;
+    }
+    if(m.method==="ui/notifications/tool-result"){
+      var sc=m.params&&m.params.structuredContent; if(sc&&sc.case_id) render(sc);
+    }
+  });
+  document.querySelectorAll("button[data-reason]").forEach(function(b){
+    b.addEventListener("click",function(){
+      if(!current) return;
+      request("tools/call",{name:"flag_case",arguments:{case_id:current.case_id,reason_code:b.dataset.reason}})
+        .then(function(res){var sc=res.structuredContent||{}; document.getElementById("flagmsg").textContent=(sc.created?"flagged: ":"already flagged: ")+b.dataset.reason;})
+        .catch(function(){document.getElementById("flagmsg").textContent="flag failed";});
+    });
+  });
+  request("ui/initialize",{appCapabilities:{},protocolVersion:"2026-01-26",appInfo:{name:"case-review",version:"1.0.0"}})
+    .then(function(){send({jsonrpc:"2.0",method:"ui/notifications/initialized",params:{}});});
+})();
+</script></body></html>
