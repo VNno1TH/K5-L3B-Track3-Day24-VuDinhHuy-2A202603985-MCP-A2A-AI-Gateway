@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Minimal MCP Apps host</title>
+<style>body{font:14px system-ui,sans-serif;margin:12px} iframe{width:100%;height:640px;border:1px solid #bbc;margin-top:8px}</style>
+</head><body>
+<div><b>Host</b> · case: <select id="case"></select> <button id="open">review_case</button>
+ <span id="log"></span></div>
+<iframe id="view" sandbox="allow-scripts"></iframe>
+<script>
+(function(){
+  var frame=document.getElementById("view"), pendingResult=null, ready=false;
+  function log(t){document.getElementById("log").textContent=t;}
+  function toView(msg){frame.contentWindow.postMessage(msg,"*");}
+  function callTool(name,args){
+    return fetch("/call",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:name,arguments:args})}).then(function(r){return r.json();});
+  }
+  window.addEventListener("message",function(ev){
+    if(ev.source!==frame.contentWindow) return;
+    var m=ev.data; if(!m||m.jsonrpc!=="2.0") return;
+    if(m.method==="ui/initialize"){
+      toView({jsonrpc:"2.0",id:m.id,result:{protocolVersion:m.params.protocolVersion,hostInfo:{name:"minimal-host",version:"1"},hostCapabilities:{serverTools:{}},hostContext:{theme:"light"}}});
+    } else if(m.method==="ui/notifications/initialized"){
+      ready=true; if(pendingResult){toView(pendingResult); pendingResult=null;}
+    } else if(m.method==="tools/call"){
+      callTool(m.params.name,m.params.arguments).then(function(res){
+        toView({jsonrpc:"2.0",id:m.id,result:{content:res.content,structuredContent:res.structuredContent,isError:res.isError}});
+        log("view called "+m.params.name+" → "+(res.content[0]?res.content[0].text:""));
+      });
+    } else if(m.method==="ui/notifications/size-changed"){
+      frame.style.height=Math.min(1400,m.params.height+20)+"px";
+    }
+  });
+  function open(){
+    var id=document.getElementById("case").value;
+    callTool("review_case",{case_id:id}).then(function(res){
+      var note={jsonrpc:"2.0",method:"ui/notifications/tool-result",params:{content:res.content,structuredContent:res.structuredContent}};
+      log("host called review_case → "+res.content[0].text);
+      if(ready){toView(note);} else {pendingResult=note; load();}
+    });
+  }
+  function load(){
+    fetch("/resource").then(function(r){return r.json();}).then(function(r){
+      if(r.mimeType!=="text/html;profile=mcp-app"){log("unexpected MIME "+r.mimeType);return;}
+      frame.srcdoc=r.text;
+    });
+  }
+  fetch("/cases").then(function(r){return r.json();}).then(function(d){
+    var s=document.getElementById("case");
+    d.case_ids.forEach(function(c){var o=document.createElement("option");o.textContent=c;s.appendChild(o);});
+  });
+  document.getElementById("open").onclick=open;
+})();
+</script></body></html>
